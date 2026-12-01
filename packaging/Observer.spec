@@ -1,4 +1,5 @@
 # Deliberate allowlist: never collect the repository or user data wholesale.
+import json
 import os
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
@@ -6,7 +7,11 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 root = Path(SPECPATH).parent
 stage = Path(os.environ['OBSERVER_BUILD_STAGE'])
 model_files = ['manifest.json', 'face_landmarker.task', 'pose_landmarker_lite.task',
-               'efficientdet_lite0_int8.tflite', 'yolo/observer-phone-s304-e2b.onnx', 'yolo/phone-proposal-verifier.xml']
+               'efficientdet_lite0_int8.tflite', 'yolo/observer-phone-s304-e2b.onnx']
+build_inputs = json.loads((stage / 'build-info.json').read_text(encoding='utf-8'))['inputs']
+model_files.extend(name for name in (
+    'yolo/phone-proposal-verifier.xml', 'yolo/phone-context-verifier.xml',
+) if 'models/' + name in build_inputs)
 datas = [(str(root / 'models' / name), str(Path('models') / Path(name).parent))
          for name in model_files]
 datas += [(str(root / 'src/observer/default_config.json'), 'observer'),

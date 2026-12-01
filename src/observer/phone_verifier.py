@@ -16,6 +16,7 @@ from observer.object_detection import is_phone_class_name
 class PhoneProposalVerifier:
     padding = 0.12
     reject_margin = 0.5
+    feature_count = 1764
 
     def __init__(self, path: Path, expected_sha256: str):
         import cv2
@@ -25,17 +26,19 @@ class PhoneProposalVerifier:
         self.sha256 = expected_sha256.lower()
         self._hog = cv2.HOGDescriptor((64, 64), (16, 16), (8, 8), (8, 8), 9)
         self._svm = cv2.ml.SVM_load(str(path))
-        if (not self._svm.isTrained() or self._svm.getVarCount() != 1764
+        if (not self._svm.isTrained() or self._svm.getVarCount() != self.feature_count
                 or self._svm.getType() != cv2.ml.SVM_C_SVC):
             raise ValueError('手机复核模型格式不匹配；未打开摄像头')
 
     def feature(self, frame, box):
+        return self._crop_feature(frame, box, self.padding)
+
+    def _crop_feature(self, frame, box, pad):
         import cv2
         import numpy as np
 
         h, w = frame.shape[:2]
         x, y, bw, bh = box.x, box.y, box.width, box.height
-        pad = self.padding
         x1, y1 = max(0, int((x-pad*bw)*w)), max(0, int((y-pad*bh)*h))
         x2 = min(w, int((x+(1+pad)*bw)*w+1))
         y2 = min(h, int((y+(1+pad)*bh)*h+1))
@@ -63,22 +66,47 @@ class PhoneProposalVerifier:
         return float(raw[0, 0]) >= self.reject_margin
 
 
+class PhoneContextVerifier(PhoneProposalVerifier):
+    """Review the same proposal at both the existing and the wider crop scale."""
+
+    context_padding = .65
+    feature_count = 3528
+
+    def feature(self, frame, box):
+        import numpy as np
+
+        wide = self._crop_feature(frame, box, self.context_padding)
+        tight = self._crop_feature(frame, box, self.padding)
+        if wide is None or tight is None:
+            return None
+        return np.concatenate((wide, tight)) / np.sqrt(np.float32(2))
+
+
 class VerifiedPhoneBackend:
-    def __init__(self, backend, verifier: PhoneProposalVerifier):
+    def __init__(self, backend, verifier: PhoneProposalVerifier, *,
+                 context_verifier: PhoneContextVerifier | None = None):
         self._backend, self.verifier = backend, verifier
+        self.context_verifier = context_verifier
         self.model_id = backend.model_id + '+proposal-' + verifier.sha256[:12]
+        if context_verifier is not None:
+            self.model_id += '+context-' + context_verifier.sha256[:12]
         self.last_latency_ms = 0.0
 
     @property
     def supports_person_detection(self):
         return self._backend.supports_person_detection
 
+    def reject_phone(self, frame, box):
+        if self.verifier.reject(frame, box):
+            return True
+        return self.context_verifier is not None and self.context_verifier.reject(frame, box)
+
     def detect(self, bgr_frame, timestamp_ms):
         started = time.perf_counter()
         proposals = self._backend.detect(bgr_frame, timestamp_ms)
         kept = tuple(d for d in proposals
                      if not is_phone_class_name(d.class_name)
-                     or not self.verifier.reject(bgr_frame, d.box))
+                     or not self.reject_phone(bgr_frame, d.box))
         self.last_latency_ms = (time.perf_counter()-started)*1000
         return tuple(replace(d, model_id=self.model_id, latency_ms=self.last_latency_ms) for d in kept)
 

@@ -79,7 +79,10 @@ def main():
                                    (ROOT/'packaging/requirements.lock').read_text(), re.M):
         if metadata.version(name) != version:
             raise RuntimeError(f'Build tool mismatch: {name} != {version}')
-    from observer.product_cli import verify_frozen_models, load_frozen_config
+    from observer.product_cli import (
+        FROZEN_PHONE_CONTEXT_VERIFIER_SHA, FROZEN_PHONE_VERIFIER_SHA,
+        load_frozen_config, verify_frozen_models,
+    )
     from observer.deployment import source_identity
     verify_frozen_models(ROOT/'models')
     load_frozen_config()
@@ -99,7 +102,16 @@ def main():
                      if p.is_file() and '__pycache__' not in p.parts)
     inputs += [ROOT/'models'/n for n in ('manifest.json', 'face_landmarker.task',
               'pose_landmarker_lite.task', 'efficientdet_lite0_int8.tflite',
-              'yolo/observer-phone-s304-e2b.onnx', 'yolo/phone-proposal-verifier.xml')]
+              'yolo/observer-phone-s304-e2b.onnx')]
+    for filename, expected in (
+        ('phone-proposal-verifier.xml', FROZEN_PHONE_VERIFIER_SHA),
+        ('phone-context-verifier.xml', FROZEN_PHONE_CONTEXT_VERIFIER_SHA),
+    ):
+        if expected is not None:
+            model = ROOT/'models/yolo'/filename
+            if sha(model) != expected:
+                raise RuntimeError(f'Phone verifier model digest mismatch: {filename}')
+            inputs.append(model)
     from observer import __version__
     info = {'build_id': args.build_id, 'version': __version__,
             'created_utc': datetime.now(timezone.utc).isoformat(),

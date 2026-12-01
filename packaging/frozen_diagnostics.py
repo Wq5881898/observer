@@ -33,17 +33,26 @@ def check_resources(load_native):
             result['native'] = {'cv2': cv2.__version__, 'numpy': np.__version__,
                                 'onnxruntime': onnxruntime.__version__, 'mediapipe': mediapipe.__version__,
                                 'synthetic_frame_inference': True, 'camera_opened': False}
-            from observer.product_cli import FROZEN_PHONE_VERIFIER_SHA
+            from observer.product_cli import FROZEN_PHONE_CONTEXT_VERIFIER_SHA, FROZEN_PHONE_VERIFIER_SHA
             if FROZEN_PHONE_VERIFIER_SHA is not None:
                 from observer.phone_verifier import VerifiedPhoneBackend
                 from observer.observations import NormalizedBox
                 backend = prepared.probe._object
                 if not isinstance(backend, VerifiedPhoneBackend):
                     raise RuntimeError('Pinned phone verifier was not connected')
-                decision = backend.verifier.reject(frame, NormalizedBox(.25, .25, .1, .2))
+                box = NormalizedBox(.25, .25, .1, .2)
+                decision = backend.verifier.reject(frame, box)
                 result['native']['phone_verifier'] = {
                     'sha256': backend.verifier.sha256, 'connected': True,
                     'synthetic_proposal_evaluated': isinstance(decision, bool)}
+                if FROZEN_PHONE_CONTEXT_VERIFIER_SHA is not None:
+                    context = backend.context_verifier
+                    if context is None or context.sha256 != FROZEN_PHONE_CONTEXT_VERIFIER_SHA:
+                        raise RuntimeError('Pinned context verifier was not connected')
+                    result['native']['phone_context_verifier'] = {
+                        'sha256': context.sha256, 'connected': True,
+                        'synthetic_proposal_evaluated': isinstance(context.reject(frame, box), bool),
+                    }
         finally:
             prepared.close()
     return result

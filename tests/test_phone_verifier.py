@@ -40,6 +40,27 @@ class PhoneVerifierTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '校验失败'):
                 PhoneProposalVerifier(path, expected)
 
+    def test_context_veto_reviews_only_phones_accepted_by_the_first_stage(self):
+        frame = np.zeros((480, 640, 3), np.uint8)
+        boxes = [NormalizedBox(x, .2, .1, .1) for x in (.15, .35, .55)]
+        source = Mock(model_id='base', supports_person_detection=True)
+        person = ObjectDetection('person', .9, boxes[0], 'base')
+        source.detect.return_value = (
+            person, *(ObjectDetection('cell_phone', .8, box, 'base') for box in boxes),
+        )
+        verifier = Mock(sha256='a'*64)
+        verifier.reject.side_effect = (True, False, False)
+        context = Mock(sha256='b'*64)
+        context.reject.side_effect = (True, False)
+        backend = VerifiedPhoneBackend(source, verifier, context_verifier=context)
+
+        result = backend.detect(frame, 123)
+
+        self.assertEqual([(item.class_name, item.box) for item in result],
+                         [('person', boxes[0]), ('cell_phone', boxes[2])])
+        self.assertEqual([call.args[1] for call in context.reject.call_args_list], boxes[1:])
+        self.assertIn('+context-' + 'b'*12, result[1].model_id)
+
     def test_empty_or_zero_area_crop_retains_unknown_proposal(self):
         # No model call should turn an invalid crop into evidence of non-phone.
         verifier = PhoneProposalVerifier.__new__(PhoneProposalVerifier)
