@@ -57,6 +57,17 @@ class CalibrationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.environment = EnvironmentFingerprint(0, 640, 480, True, 1920, 1080, 100)
 
+    def test_near_level_head_with_offset_baseline_and_obvious_tilts(self):
+        reference = {"face_head_roll": -.055, "face_head_pitch": .22, "head_offset_y": -.80}
+        calibration = fit_posture_calibration(
+            [FeatureVector("posture", reference) for _ in range(40)], planned_sample_count=40)
+        for roll, state in ((.028, SignalState.COMPLIANT),
+                            (.35, SignalState.VIOLATION), (-.35, SignalState.VIOLATION)):
+            with self.subTest(roll=roll):
+                frame = FeatureVector("posture", {**reference, "face_head_roll": roll, "head_offset_y": -.59})
+                self.assertIs(calibration.evaluate(frame).state, state)
+                self.assertIs(calibration.evaluate_ergonomic_risk(frame).state, state)
+
     def test_dark_missing_face_precheck_mentions_possible_camera_occupancy(self) -> None:
         message = _precheck_failure_message(
             {"frame too dark": 5, "face or iris landmarks missing": 5}

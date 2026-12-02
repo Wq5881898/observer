@@ -12,6 +12,7 @@ from observer.observations import PhoneCandidate
 
 FEATURE_VERSION = "observer-c1-v1"
 POSTURE_FEATURE_VERSION = "observer-c1-posture-v2"
+SHOULDER_BOTTOM_MARGIN = 0.05
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,9 +423,12 @@ def extract_posture_features(
     values.update({
         "shoulder_slope": shoulder_dy / max(abs(shoulder_dx), 1e-6),
         "head_offset_x": (ear_mid_x - shoulder_mid_x) / shoulder_width,
-        "head_offset_y": (ear_mid_y - shoulder_mid_y) / shoulder_width,
         "shoulder_width": shoulder_width,
     })
+    # Near the bottom edge the inferred shoulder height is unreliable.
+    # Keep the independent lateral and face features for visible lean.
+    if max(left_shoulder.y, right_shoulder.y) < 1.0 - SHOULDER_BOTTOM_MARGIN:
+        values["head_offset_y"] = (ear_mid_y - shoulder_mid_y) / shoulder_width
 
     hip_indices = (23, 24)
     if all(

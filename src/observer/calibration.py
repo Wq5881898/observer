@@ -96,6 +96,9 @@ ERGONOMIC_RISK_FEATURES: Mapping[str, tuple[str, str]] = {
     "face_head_pitch": ("neck_flexion", "positive"),
 }
 
+# At 640x480 this normalized eye-height difference / eye separation is ~6 degrees.
+MIN_VISIBLE_HEAD_ROLL = 0.14
+
 # Eyelid aperture is useful for rejecting blinks and poorly observed eyes, but it
 # is not a stable gaze-coordinate input.  Keeping it in the regression lets a
 # short blink or fatigue-related squint move the predicted screen position.
@@ -210,7 +213,11 @@ class PostureCalibration:
 
         if len(group_scores) < self.minimum_groups_outside:
             return SignalValue.unknown("insufficient observable posture feature groups")
-        outside = sum(score >= self.z_threshold for score in group_scores.values())
+        outside_groups = {
+            name for name, score in group_scores.items() if score >= self.z_threshold
+        }
+        if abs(features.values.get("face_head_roll", 0.0)) < MIN_VISIBLE_HEAD_ROLL:
+            outside_groups.discard("head_roll")
         alignment_features_outside = sum(
             score >= self.z_threshold
             for score in group_feature_scores.get("alignment", ())
@@ -222,7 +229,7 @@ class PostureCalibration:
         metrics["posture_upper_body_groups_observable"] = float(
             sum(not name.startswith("head_") for name in group_scores)
         )
-        metrics["posture_groups_outside"] = float(outside)
+        metrics["posture_groups_outside"] = float(len(outside_groups))
         metrics["posture_alignment_features_outside"] = float(
             alignment_features_outside
         )
@@ -231,9 +238,6 @@ class PostureCalibration:
         # offset and shoulder slope to agree so ordinary one-feature jitter does
         # not weaken the normal two-group false-positive guard.
         corroborated_lateral_lean = alignment_features_outside >= 2
-        outside_groups = {
-            name for name, score in group_scores.items() if score >= self.z_threshold
-        }
         evidence: list[str] = []
         if {"head_pitch", "head_roll"} <= outside_groups:
             evidence.append("head_orientation")
@@ -280,6 +284,9 @@ class PostureCalibration:
             signed_z = (features.values[feature_name] - stat.median) / robust_scale
             risk_z = abs(signed_z) if direction == "absolute" else signed_z
             metrics[f"ergonomic_z_{feature_name}"] = signed_z
+            if (feature_name == "face_head_roll"
+                    and abs(features.values[feature_name]) < MIN_VISIBLE_HEAD_ROLL):
+                continue
             maximum_ratio = max(maximum_ratio, max(risk_z, 0.0) / self.z_threshold)
             if risk_z >= self.z_threshold:
                 risks.append(risk_name)

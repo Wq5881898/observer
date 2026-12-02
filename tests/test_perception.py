@@ -132,6 +132,19 @@ class PerceptionTests(unittest.TestCase):
         self.assertIn("face_scale", result.values)
         self.assertNotIn("shoulder_slope", result.values)
 
+    def test_shoulder_at_lower_edge_does_not_supply_vertical_head_offset(self):
+        pose = [Landmark(.5, .5) for _ in range(25)]
+        pose[11] = Landmark(.30, .75)
+        pose[12] = Landmark(.72, .90)
+        self.assertIn("head_offset_y", extract_posture_features(pose).values)
+        for y in (.95, 1.05):
+            with self.subTest(y=y):
+                pose[12] = Landmark(.72, y)
+                values = extract_posture_features(pose).values
+                self.assertNotIn("head_offset_y", values)
+                self.assertIn("head_offset_x", values)
+                self.assertIn("shoulder_slope", values)
+
     def test_phone_tracker_confirms_and_expires_candidate(self) -> None:
         tracker = PhoneCandidateTracker(confirmation_hits=2, retain_seconds=0.2)
         phone = PhoneCandidate(NormalizedBox(0.4, 0.4, 0.1, 0.2), 0.9)
