@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 
 root = Path(SPECPATH).parent
 stage = Path(os.environ['OBSERVER_BUILD_STAGE'])
+icon = root / 'src/observer/observer.ico'
 model_files = ['manifest.json', 'face_landmarker.task', 'pose_landmarker_lite.task',
                'efficientdet_lite0_int8.tflite', 'yolo/observer-phone-s304-e2b.onnx']
 build_inputs = json.loads((stage / 'build-info.json').read_text(encoding='utf-8'))['inputs']
@@ -15,6 +16,7 @@ model_files.extend(name for name in (
 datas = [(str(root / 'models' / name), str(Path('models') / Path(name).parent))
          for name in model_files]
 datas += [(str(root / 'src/observer/default_config.json'), 'observer'),
+          (str(icon), 'observer'),
           (str(stage / 'build-info.json'), '.'),
           (str(stage / 'licenses'), 'licenses')]
 datas += collect_data_files('mediapipe')
@@ -28,7 +30,7 @@ a = Analysis([str(root / 'packaging/entry.py')],
     hooksconfig={'matplotlib': {'backends': ['Agg']}}, noarchive=False)
 pyz = PYZ(a.pure)
 diagnostic = EXE(pyz, a.scripts, [], exclude_binaries=True, name='Observer-diagnostic',
-                 console=True, debug=False, strip=False, upx=False)
+                 console=True, debug=False, strip=False, upx=False, icon=str(icon))
 gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name='Observer',
-          console=False, debug=False, strip=False, upx=False)
+          console=False, debug=False, strip=False, upx=False, icon=str(icon))
 COLLECT(diagnostic, gui, a.binaries, a.datas, name='Observer', strip=False, upx=False)

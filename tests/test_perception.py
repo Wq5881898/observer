@@ -100,6 +100,16 @@ class PerceptionTests(unittest.TestCase):
         result = extract_attention_features([Landmark(0.5, 0.5)] * 20)
         self.assertFalse(result.observable)
 
+    def test_attention_rejects_extrapolated_lower_face_near_bottom_edge(self) -> None:
+        face = [Landmark(0.5, 0.8) for _ in range(478)]
+        face[10] = Landmark(0.48, 0.6)
+        face[1] = Landmark(0.50, 0.92)
+        face[152] = Landmark(0.52, 1.20)
+        result = extract_attention_features(face)
+        self.assertFalse(result.observable)
+        self.assertNotIn("head_yaw_proxy", result.values)
+        self.assertEqual(result.reasons, ("lower face outside the camera frame",))
+
     def test_posture_extracts_independent_feature_groups(self) -> None:
         pose = [Landmark(0.5, 0.5) for _ in range(25)]
         pose[7] = Landmark(0.43, 0.30)

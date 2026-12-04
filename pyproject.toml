@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "observer-focus"
-version = "0.1.0rc19"
+version = "0.1.0rc20"
 description = "Local-first focus, posture, and phone-use observer"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -36,4 +36,4 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-observer = ["default_config.json"]
+observer = ["default_config.json", "observer.ico"]

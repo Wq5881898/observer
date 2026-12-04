@@ -1,26 +1,13 @@
 """Qt-only tray presentation; no product, camera or database ownership."""
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 
 def observer_icon():
-    icon = QIcon()
-    for size in (16, 32, 64):
-        pixmap = QPixmap(size, size)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor('#2563eb'))
-        painter.drawEllipse(0, 0, size, size)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor('white'), size / 10))
-        inset = size // 4
-        painter.drawEllipse(inset, inset, size - 2 * inset, size - 2 * inset)
-        painter.end()
-        icon.addPixmap(pixmap)
-    return icon
+    return QIcon(str(Path(__file__).with_name('observer.ico')))
 
 
 class DesktopTray(QObject):

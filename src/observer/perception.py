@@ -318,6 +318,12 @@ def extract_attention_features(
     interocular = max(abs(iris_a[0] - iris_b[0]), 1e-6)
     nose_x = float(landmarks[1].x)
     nose_y = float(landmarks[1].y)
+    # If the nose is at the bottom and the estimated jaw is well outside the
+    # frame, extrapolated landmarks should not drive gaze or head-only alerts.
+    if nose_y >= 0.90 and face_bottom > 1.05:
+        return FeatureVector(
+            "attention", {}, reasons=("lower face outside the camera frame",)
+        )
     reasons: list[str] = []
     if min(eye_a_open, eye_b_open) < selected.eye_openness_min:
         reasons.append("eyes closed or eye landmarks unreliable")

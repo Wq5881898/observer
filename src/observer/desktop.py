@@ -33,7 +33,7 @@ from observer.product_cli import (
 from observer.config import load_config
 from observer.resources import SessionResourceTracker
 from observer.rules import ActionKind
-from observer.desktop_tray import DesktopTray
+from observer.desktop_tray import DesktopTray, observer_icon
 from observer.desktop_ipc import SingleInstanceWake
 from observer.runtime_watch import RuntimeWatch, WORKER_STALL_REASON
 from observer.power_events import WindowsPowerEventFilter
@@ -2130,6 +2130,7 @@ class ObserverWindow(QMainWindow):
 def launch(args):
     app = QApplication.instance() or QApplication([])
     app.setStyle('Fusion')
+    app.setWindowIcon(observer_icon())
     app.setQuitOnLastWindowClosed(False)
     if SingleInstanceWake.wake_existing(args.data_dir):
         return 0

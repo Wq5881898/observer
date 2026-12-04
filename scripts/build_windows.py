@@ -96,6 +96,7 @@ def main():
     source_files = {p.relative_to(ROOT).as_posix(): sha(p)
                     for p in sorted((ROOT/'src/observer').glob('*.py'))}
     inputs = [ROOT/'LICENSE', ROOT/'NOTICE', ROOT/'README.md', ROOT/'pyproject.toml', ROOT/'uv.lock', ROOT/'src/observer/default_config.json',
+              ROOT/'src/observer/observer.ico',
               ROOT/'scripts/build_windows.py', ROOT/'scripts/build_windows.ps1',
               ROOT/'scripts/test_windows_candidate.py', ROOT/'scripts/test_candidate_readonly.ps1']
     inputs += sorted(p for p in (ROOT/'packaging').rglob('*')

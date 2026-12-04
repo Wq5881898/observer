@@ -113,6 +113,10 @@ def _desktop_smoke(root):
 
     try:
         window = ObserverWindow(args)
+        window_icon = window.windowIcon().pixmap(32, 32)
+        tray_icon = window.tray.icon.icon().pixmap(32, 32)
+        if window_icon.isNull() or tray_icon.toImage() != window_icon.toImage():
+            raise RuntimeError('Observer window and tray icon must match')
         wake.activation_requested.connect(window.restore_window)
         window.show()
         wait(lambda: window.start.isEnabled())
@@ -238,6 +242,7 @@ def _desktop_smoke(root):
             if not _reminder_wave(health).startswith(b'RIFF'):
                 raise RuntimeError('Reminder sound generation failed')
         return {'qt_platform': app.platformName(), 'manual_cycle': 'passed',
+                'window_and_tray_icon_match': True,
                 'second_process_wake': 'passed', 'lock_reacquired': True,
                 'no_argument_entry_wake': noarg_wake,
                 'previous_session_ids': previous, 'session_ids': [r['id'] for r in rows],
