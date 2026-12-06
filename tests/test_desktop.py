@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 import os
 import tempfile
@@ -428,10 +429,12 @@ class DesktopTests(unittest.TestCase):
         from PySide6.QtGui import QColor, QPixmap
 
         self.open()
-        path = Path(self.temp.name) / 'event-preview.png'
+        path = Path(self.temp.name) / 'evidence' / 'event-preview.png'
+        path.parent.mkdir(exist_ok=True)
         pixmap = QPixmap(80, 60)
         pixmap.fill(QColor('#2563eb'))
         self.assertTrue(pixmap.save(str(path)))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
         result = {'id': 'session-1', 'title': '图片检查',
                   'score': 95, 'deducted': 5, 'coverage': .9}
         events = [{
@@ -439,7 +442,7 @@ class DesktopTests(unittest.TestCase):
             'offset': 25.5, 'resolved_offset': 31.5, 'resolved_reason': 'recovered',
             'points': 0., 'delivery_state': 'delivered',
             'image_path': str(path), 'image_status': '查看',
-            'image_sha256': 'abc123',
+            'image_sha256': digest,
         }]
         self.window.update_focus_events(result, events, active=False)
         text = self.window.focus_events.toPlainText()
@@ -457,7 +460,11 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(self.window.preview_image.pixmap().isNull())
         self.assertGreaterEqual(self.window.width(), initial_width)
         self.assertIn('姿态', self.window.preview_title.text())
-        self.assertIn('abc123', self.window.preview_meta.text())
+        self.assertIn(digest, self.window.preview_meta.text())
+        path.write_bytes(b'damaged image')
+        self.window.open_event_image('evidence:event-1')
+        self.assertIn('哈希不一致', self.window.preview_image.text())
+        self.assertTrue(self.window.preview_image.pixmap().isNull())
         self.window.close_event_preview()
         self.assertTrue(self.window.preview_panel.isHidden())
 

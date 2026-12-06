@@ -126,6 +126,23 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def safe_evidence_path(root: Path, path: str) -> Path:
+    base = root / "evidence"
+    if base.resolve() != base:
+        raise ValueError("证据目录不能通过链接指向其他位置")
+    target = (root / path).resolve()
+    if not target.is_relative_to(base) or target == base:
+        raise ValueError("证据路径越界")
+    return target
+
+
+def read_evidence_image(root: Path, path: str, expected_digest: str | None) -> bytes:
+    raw = safe_evidence_path(root.resolve(), path).read_bytes()
+    if not expected_digest or hashlib.sha256(raw).hexdigest() != expected_digest:
+        raise ValueError("事件图哈希不一致")
+    return raw
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -1198,16 +1215,17 @@ class ProductStore:
     def recover_evidence(self):
         """Reconcile crash leftovers after the caller has acquired RuntimeLock."""
         recovered = failed = 0
-        rows = list(self.db.execute("SELECT id,path,sha256,error FROM evidence WHERE expired_at IS NULL"))
+        rows = list(self.db.execute(
+            "SELECT id,path,error FROM evidence WHERE expired_at IS NULL "
+            "AND (error='pending' OR (error IS NOT NULL AND path != ''))"
+        ))
         for row in rows:
             try:
                 if not row['path']:
-                    if row['error']:
-                        continue
                     raise ValueError('证据索引缺少文件路径')
-                target = self.safe_image_path(row['path'])
                 temporary = self.safe_image_path(row['path'] + '.tmp')
                 if row['error'] == 'pending':
+                    target = self.safe_image_path(row['path'])
                     if target.is_file():
                         digest = _file_sha256(target)
                         temporary.unlink(missing_ok=True)
@@ -1220,12 +1238,6 @@ class ProductStore:
                     else:
                         temporary.unlink(missing_ok=True)
                         raise ValueError('事件图写入在完成前中断')
-                elif row['error']:
-                    temporary.unlink(missing_ok=True)
-                elif not target.is_file():
-                    raise ValueError('事件图文件缺失')
-                elif not row['sha256'] or _file_sha256(target) != row['sha256']:
-                    raise ValueError('事件图哈希不一致')
                 else:
                     temporary.unlink(missing_ok=True)
             except (OSError, TypeError, ValueError) as exc:
@@ -1237,6 +1249,14 @@ class ProductStore:
                     )
                 failed += 1
         return {'recovered': recovered, 'failed': failed}
+
+    def save_attention_baseline(self, identifier: str, baseline: dict) -> None:
+        with self.db:
+            self.db.execute(
+                "UPDATE sessions SET identity=json_set(identity, "
+                "'$.attention_session_baseline', json(?)) WHERE id=? AND state='monitoring'",
+                (json.dumps(baseline, ensure_ascii=False), identifier),
+            )
 
     def mark_notification(self, action_id: str, delivered: bool,
                           error: str | None = None, now: datetime | None = None) -> bool:
@@ -1313,13 +1333,7 @@ class ProductStore:
         return len(identifiers)
 
     def safe_image_path(self, relative: str) -> Path:
-        base = self.root / "evidence"
-        if base.resolve() != base:
-            raise ValueError("证据目录不能通过链接指向其他位置")
-        target = (self.root / relative).resolve()
-        if not target.is_relative_to(base) or target == base:
-            raise ValueError("证据路径越界")
-        return target
+        return safe_evidence_path(self.root, relative)
 
     def purge(self, now: datetime):
         """Expire screenshots only. Sessions and text logs are retained."""

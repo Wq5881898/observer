@@ -170,6 +170,7 @@ class MediapipeVisionProbe:
         self._fusion = ObservationFusion()
         self._calibration = calibration
         self._attention_session_baseline: AttentionSessionBaseline | None = None
+        self.require_attention_session_baseline = False
         self._quality_thresholds = calibration.quality if calibration else QualityThresholds()
         self._last_quality: FrameQuality | None = None
         self._last_attention_features: FeatureVector | None = None
@@ -261,6 +262,8 @@ class MediapipeVisionProbe:
                 attention_signal = self._unknown_quality_signal(quality)
             elif self._calibration is None:
                 attention_signal = self._unknown_signal("attention calibration not available")
+            elif self.require_attention_session_baseline and self._attention_session_baseline is None:
+                attention_signal = self._unknown_signal("waiting for session head-pose baseline")
             else:
                 attention_signal = self._calibration.attention.evaluate_with_session_baseline(
                     self._last_smoothed_attention_features,

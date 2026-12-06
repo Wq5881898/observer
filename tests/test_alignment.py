@@ -2,10 +2,13 @@ import unittest
 from dataclasses import replace
 from tempfile import TemporaryDirectory
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from observer.alignment import (
     AlignmentCancelled,
     AlignmentStability,
+    LiveAttentionBaseline,
     _attention_setup_timeout_message,
     _count_feature_observation,
     attention_session_baseline_from_samples,
@@ -34,7 +37,7 @@ from observer.cli import (
     _track_violation_interval,
     build_parser,
 )
-from observer.observations import SignalState
+from observer.observations import SignalState, SignalValue
 from observer.perception import FeatureVector, QualityThresholds
 
 
@@ -76,6 +79,39 @@ def neutral_posture() -> FeatureVector:
 
 
 class AlignmentTests(unittest.TestCase):
+    def test_live_baseline_ignores_invalid_and_offscreen_frames_without_blocking(self):
+        calibration = Mock()
+        capture = LiveAttentionBaseline(calibration, 0., .75)
+        probe = Mock()
+        probe.latest_quality = SimpleNamespace(observable=True)
+        probe.latest_smoothed_attention_features = FeatureVector(
+            "attention", {}, reasons=("lower face outside the camera frame",),
+        )
+        self.assertIsNone(capture.sample(probe, 1.))
+        self.assertIn("下巴", capture.status)
+
+        probe.latest_smoothed_attention_features = FeatureVector(
+            "attention", {"head_yaw_proxy": .1, "head_pitch_proxy": .03},
+        )
+        calibration.evaluate.return_value = SignalValue.compliant(
+            attention_screen_x=.08, attention_screen_y=.69,
+        )
+        for tick in range(8):
+            self.assertIsNone(capture.sample(probe, 2. + tick * .5))
+        probe.set_attention_session_baseline.assert_not_called()
+
+        calibration.evaluate.return_value = SignalValue.compliant(
+            attention_screen_x=.5, attention_screen_y=.5,
+        )
+        self.assertIsNone(capture.sample(probe, 6.))
+        self.assertIsNone(capture.sample(probe, 6.5))
+        for tick in range(6):
+            self.assertIsNone(capture.sample(probe, 9. + tick * .5))
+        result = capture.sample(probe, 12.)
+        self.assertEqual(result.observations, 7)
+        self.assertEqual(result.values, {"head_yaw_proxy": .1, "head_pitch_proxy": .03})
+        probe.set_attention_session_baseline.assert_called_once()
+
     def test_headless_attention_setup_can_cancel_without_opening_preview(self) -> None:
         with self.assertRaisesRegex(AlignmentCancelled, "session setup cancelled"):
             guide_attention_session_baseline(

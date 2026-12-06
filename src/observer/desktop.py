@@ -25,7 +25,9 @@ from PySide6.QtWidgets import (
 )
 from observer.local_timezone import get_localzone_name
 
-from observer.product import NAMES, ProductStore, RuntimeLock, SessionService, minutes_valid, utc_now
+from observer.product import (
+    NAMES, ProductStore, RuntimeLock, SessionService, minutes_valid, read_evidence_image, utc_now,
+)
 from observer.product_cli import (
     BackgroundCameraPreloader, CameraSource, DemoSource, FocusEvidenceRecorder, SourceStalled,
     capture_event_evidence, prepare_camera_resources,
@@ -301,7 +303,7 @@ def live_other_event_text(signals: dict, state: str) -> str:
 
 
 def session_event_rows(store: ProductStore, result: dict | None) -> list[dict]:
-    """Return activated events and test candidates with validated image sequences."""
+    """Build event links from the index. Images are validated when opened."""
     if not result:
         return []
     grouped = {}
@@ -323,16 +325,8 @@ def session_event_rows(store: ProductStore, result: dict | None) -> list[dict]:
         elif item.get('error'):
             item['image_status'] = '图片保存失败：' + item['error']
         elif item.get('path'):
-            try:
-                target = store.safe_image_path(item['path'])
-            except ValueError as exc:
-                item['image_status'] = '图片路径异常：' + str(exc)
-            else:
-                if target.is_file():
-                    item['image_path'] = str(target)
-                    item['image_status'] = '查看'
-                else:
-                    item['image_status'] = '图片文件缺失'
+            item['image_path'] = str(store.root / item['path'])
+            item['image_status'] = '查看'
         evidence.setdefault(item.get('event_id') or item['id'], []).append(item)
     for images in evidence.values():
         images.sort(key=lambda item: (
@@ -468,7 +462,13 @@ class DesktopWorker(QThread):
             cancelled=self.isInterruptionRequested,
             prepared=prepared,
             startup_started=started,
+            defer_attention_baseline=True,
+            on_attention_baseline=self.save_attention_baseline,
         )
+
+    def save_attention_baseline(self, baseline):
+        if self.service.identifier:
+            self.store.save_attention_baseline(self.service.identifier, baseline)
 
     def start_model_prewarm(self):
         if (self.preloader is None or self.isInterruptionRequested()
@@ -682,6 +682,7 @@ class DesktopWorker(QThread):
                             'data_status': self.storage_snapshot,
                             'today': self.today_snapshot,
                             'signals': signals,
+                            'attention_setup': getattr(self.source, 'attention_setup', None),
                             'demo_signal': getattr(self.source, 'signal', 'normal')})
 
     def execute(self, command, values):
@@ -1728,24 +1729,36 @@ class ObserverWindow(QMainWindow):
             return
         self.preview_index = max(0, min(self.preview_index, len(images)-1))
         record = images[self.preview_index]
-        pixmap = QPixmap(record['image_path'])
-        if pixmap.isNull():
-            self.show_notice('事件图片无法读取')
-            return
+        pixmap = QPixmap()
+        try:
+            raw = read_evidence_image(
+                self.worker.args.data_dir, record['image_path'], record.get('sha256'))
+            if not pixmap.loadFromData(raw):
+                raise ValueError('图片格式损坏')
+        except FileNotFoundError:
+            image_error = '事件图片文件缺失'
+        except (OSError, RuntimeError, ValueError) as exc:
+            image_error = f'事件图片无法读取 · {exc}'
+        else:
+            image_error = None
         if self.preview_panel.isHidden():
             self.preview_previous_width = self.width()
             self.preview_panel.show()
             self.resize(max(1080, self.width()+440), self.height())
-        scaled = pixmap.scaled(
-            480, 650, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self.preview_image.setPixmap(scaled)
         self.preview_counter.setText(f'{self.preview_index+1} / {len(images)}')
         self.preview_previous.setEnabled(self.preview_index > 0)
         self.preview_next.setEnabled(self.preview_index+1 < len(images))
         self.preview_title.setText(
             f"{NAMES.get(item['rule_id'], item['rule_id'])} · {item['offset']:.1f} 秒")
+        if image_error:
+            self.preview_image.setText(image_error)
+            self.preview_meta.clear()
+            return
+        scaled = pixmap.scaled(
+            480, 650, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self.preview_image.setPixmap(scaled)
         dimensions = f'{pixmap.width()}×{pixmap.height()}'
         digest = record.get('sha256') or '—'
         kind = {'start': '开始', 'sample': '过程', 'end': '结束',
@@ -1979,6 +1992,8 @@ class ObserverWindow(QMainWindow):
                 attention = snapshot.get('signals', {}).get('attention_away', 'unknown')
                 label = {'compliant': '屏内', 'violation': '屏外候选',
                          'unknown': '不可判断', 'exempt': '已暂停'}.get(attention, attention)
+                if self.state == 'monitoring':
+                    label = snapshot.get('attention_setup') or label
                 text += f"\n头眼：{label}"
             text += ('\n其他事件：' + live_other_event_text(
                 snapshot.get('signals', {}), self.state))

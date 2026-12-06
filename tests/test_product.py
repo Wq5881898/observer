@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from observer.observations import Observation, SignalValue
 from observer.product import (
     NAMES, SCHEMA_VERSION, ProductStore, RuntimeLock, SessionService, product_rule_configs,
-    unified_posture_signal,
+    read_evidence_image, unified_posture_signal,
 )
 
 
@@ -1282,7 +1282,7 @@ class ProductTests(unittest.TestCase):
             )
 
         result = self.store.recover_evidence()
-        self.assertEqual(result, {'recovered': 1, 'failed': 2})
+        self.assertEqual(result, {'recovered': 1, 'failed': 1})
         records = {row['id']: dict(row) for row in self.store.db.execute(
             "SELECT id,sha256,error FROM evidence"
         )}
@@ -1291,11 +1291,21 @@ class ProductTests(unittest.TestCase):
         )
         self.assertIsNone(records['completed']['error'])
         self.assertIn('完成前中断', records['unfinished']['error'])
-        self.assertIn('哈希不一致', records['changed']['error'])
+        self.assertIsNone(records['changed']['error'])
+        self.assertEqual(
+            read_evidence_image(self.root, 'evidence/completed.jpg', records['completed']['sha256']),
+            completed.read_bytes(),
+        )
+        with self.assertRaisesRegex(ValueError, '哈希不一致'):
+            read_evidence_image(self.root, 'evidence/changed.jpg', records['changed']['sha256'])
+        with self.assertRaises(FileNotFoundError):
+            read_evidence_image(self.root, 'evidence/missing.jpg', 'hash')
+        with self.assertRaisesRegex(ValueError, '证据路径越界'):
+            read_evidence_image(self.root, '../outside.jpg', 'hash')
         self.assertFalse((evidence / 'completed.jpg.tmp').exists())
         self.assertFalse((evidence / 'unfinished.jpg.tmp').exists())
-        self.assertEqual(self.store.data_status()['images'], 1)
-        self.assertEqual(self.store.data_status()['evidence_errors'], 2)
+        self.assertEqual(self.store.data_status()['images'], 2)
+        self.assertEqual(self.store.data_status()['evidence_errors'], 1)
 
     def test_retention_keeps_expired_and_active_session_logs(self):
         self.start()
@@ -1784,6 +1794,61 @@ class ProductTests(unittest.TestCase):
                 CameraSource(self.root, None, prepared=prepared)
         camera.stop.assert_called_once_with()
         probe.close.assert_called_once_with()
+
+    def test_desktop_camera_can_start_while_head_pose_baseline_is_pending(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from observer.alignment import AttentionBaselineResult
+        from observer.product_cli import CameraSource, load_frozen_config
+
+        camera = MagicMock()
+        camera.start.return_value = True
+        camera.stats.opened = True
+        frame = SimpleNamespace(shape=(480, 640, 3))
+        camera.buffer.latest.side_effect = [
+            SimpleNamespace(frame=frame, captured_monotonic=time.monotonic(), sequence=1),
+            SimpleNamespace(frame=frame, captured_monotonic=time.monotonic(), sequence=2),
+        ]
+        probe = MagicMock()
+        probe.measurements.face.runs = 0
+
+        def process(*_args):
+            probe.measurements.face.runs += 1
+
+        probe.process_due.side_effect = process
+        probe.observation.return_value = Observation(0., {
+            'attention_away': SignalValue.unknown('waiting for baseline'),
+            'phone_held': SignalValue.violation(),
+            'away': SignalValue.compliant(),
+        })
+        profile = SimpleNamespace(
+            profile_id='test', assert_environment=MagicMock(), attention=MagicMock(),
+        )
+        prepared = SimpleNamespace(
+            config=load_frozen_config(), profile=profile, model_path=Path('model.onnx'),
+            profile_sha256='profile', manifest_sha256='manifest', background=True,
+            timings={'verify': 0., 'models': 0., 'total': 0., 'details': {}},
+            take_probe=MagicMock(return_value=probe),
+        )
+        captured = MagicMock()
+        with (patch('observer.camera.CameraWorker', return_value=camera),
+              patch('observer.calibration_workflow.current_environment'),
+              patch('observer.alignment.guide_attention_session_baseline') as blocking):
+            source = CameraSource(self.root, None, prepared=prepared,
+                                  defer_attention_baseline=True,
+                                  on_attention_baseline=captured)
+        self.addCleanup(source.close)
+        blocking.assert_not_called()
+        self.assertTrue(probe.require_attention_session_baseline)
+        self.assertIn('正在校准', source.attention_setup)
+        self.assertIsNone(source.identity['attention_session_baseline'])
+        result = AttentionBaselineResult(3.1, 3., 7, {'head_yaw_proxy': .1})
+        with patch.object(source.live_attention_baseline, 'sample', return_value=result):
+            observation = source.read(time.monotonic())
+        self.assertEqual(observation.signal('phone_held').state.value, 'violation')
+        self.assertEqual(observation.signal('attention_away').state.value, 'unknown')
+        self.assertIsNone(source.attention_setup)
+        captured.assert_called_once_with(source.identity['attention_session_baseline'])
 
     def test_background_camera_preloader_prepares_once_and_closes_unused_models(self):
         import threading

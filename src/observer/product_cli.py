@@ -434,7 +434,8 @@ class CameraSource:
     def __init__(self, models_dir: Path, profile_path: Path | None, progress=None,
                  setup_preview: bool = True, cancelled=None,
                  prepared: PreparedCameraResources | None = None,
-                 startup_started: float | None = None):
+                 startup_started: float | None = None, *,
+                 defer_attention_baseline: bool = False, on_attention_baseline=None):
         progress = progress or (lambda _message: None)
         startup_started = startup_started or time.monotonic()
         if prepared is None:
@@ -452,6 +453,8 @@ class CameraSource:
         self.stale_since = None
         self.automatic_reconnects = 0
         self.cancelled = cancelled
+        self.live_attention_baseline = None
+        self.on_attention_baseline = on_attention_baseline
         attention_baseline = None
         try:
             progress('启动中：正在打开摄像头…')
@@ -470,6 +473,9 @@ class CameraSource:
                 raise RuntimeError(str(exc)) from exc
             first_frame_at = time.monotonic()
             progress('启动中：正在完成首帧视觉初始化…')
+            if profile and defer_attention_baseline:
+                self.sequence = first.sequence
+                self.probe.require_attention_session_baseline = True
             # Model construction does not allocate every native inference cache.
             # Warm all three frozen modules before the session and its resource
             # tracker begin, so calibrated and uncalibrated starts have the same
@@ -505,21 +511,25 @@ class CameraSource:
             environment_at = inference_ready_at
             if profile:
                 from observer.calibration_workflow import current_environment
-                from observer.alignment import guide_attention_session_baseline
+                from observer.alignment import LiveAttentionBaseline, guide_attention_session_baseline
                 profile.assert_environment(current_environment(config, first.frame.shape))
                 environment_at = time.monotonic()
-                progress('启动中：请看屏幕中央，正在建立本次头姿基线（约3秒）…')
-                attention_baseline = guide_attention_session_baseline(
-                    self.camera,
-                    self.probe,
-                    show_preview=setup_preview,
-                    cancelled=cancelled,
-                    progress=lambda held, required, reason: progress(
-                        '启动中：请看屏幕中央，头姿基线 '
-                        + (f'{min(held, required):.1f}/{required:.1f}秒'
-                           if reason is None else '等待清晰正脸')
-                    ),
-                )
+                if defer_attention_baseline:
+                    self.live_attention_baseline = LiveAttentionBaseline(
+                        profile.attention, environment_at, FRESH_FRAME_SECONDS)
+                else:
+                    progress('启动中：请看屏幕中央，正在建立本次头姿基线（约3秒）…')
+                    attention_baseline = guide_attention_session_baseline(
+                        self.camera,
+                        self.probe,
+                        show_preview=setup_preview,
+                        cancelled=cancelled,
+                        progress=lambda held, required, reason: progress(
+                            '启动中：请看屏幕中央，头姿基线 '
+                            + (f'{min(held, required):.1f}/{required:.1f}秒'
+                               if reason is None else '等待清晰正脸')
+                        ),
+                    )
             ready_at = time.monotonic()
             self.identity = {'source': 'camera', 'phone_model': str(model_path.resolve()),
                              'phone_sha256': FROZEN_SHA, 'person': 'EfficientDet low-frequency',
@@ -567,6 +577,7 @@ class CameraSource:
                                           inference_ready_at-first_inference_at, 3),
                                       'environment': round(
                                           environment_at-inference_ready_at, 3),
+                                      'baseline_deferred': bool(profile and defer_attention_baseline),
                                       'baseline_stability': round(ready_at-environment_at, 3),
                                   },
                               }}
@@ -575,6 +586,10 @@ class CameraSource:
             if self.probe:
                 self.probe.close()
             raise
+
+    @property
+    def attention_setup(self):
+        return self.live_attention_baseline.status if self.live_attention_baseline else None
 
     def read(self, at):
         latest = self.camera.buffer.latest()
@@ -590,7 +605,16 @@ class CameraSource:
         self.frame = latest.frame
         if latest.sequence != self.sequence:
             self.sequence = latest.sequence
+            capture = getattr(self, 'live_attention_baseline', None)
+            face_runs = self.probe.measurements.face.runs if capture else None
             self.probe.process_due(latest.frame, at)
+            if capture and self.probe.measurements.face.runs != face_runs:
+                baseline = capture.sample(self.probe, latest.captured_monotonic)
+                if baseline is not None:
+                    self.live_attention_baseline = None
+                    self.identity['attention_session_baseline'] = asdict(baseline)
+                    if self.on_attention_baseline is not None:
+                        self.on_attention_baseline(self.identity['attention_session_baseline'])
         return self.probe.observation(at)
 
     def reconnect(self):

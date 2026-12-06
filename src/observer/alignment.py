@@ -142,6 +142,74 @@ def attention_session_baseline_from_samples(
     return {name: median(entries) for name, entries in values.items()}
 
 
+def _attention_baseline_invalid_reasons(probe, feature) -> list[str]:
+    reasons = []
+    if feature is None:
+        reasons.append("face_or_eyes_not_observable")
+    else:
+        reasons.extend(f"feature:{reason}" for reason in feature.reasons)
+        if not {"head_yaw_proxy", "head_pitch_proxy"}.issubset(feature.values):
+            reasons.append("head_pose_unavailable")
+    quality = probe.latest_quality
+    if quality is None:
+        reasons.append("quality_unavailable")
+    elif not quality.observable:
+        reasons.extend(f"quality:{reason}" for reason in quality.reasons)
+    return reasons
+
+
+class LiveAttentionBaseline:
+    """Collect a neutral baseline alongside regular desktop inference."""
+
+    def __init__(self, attention_calibration, started: float, max_gap: float):
+        self.calibration = attention_calibration
+        self.started = started
+        self.max_gap = max_gap
+        self.status = "正在校准 · 请看屏幕中央"
+        self.samples: list[FeatureVector] = []
+        self.first_at = self.last_at = None
+
+    def reset(self, status: str):
+        self.samples.clear()
+        self.first_at = self.last_at = None
+        self.status = status
+
+    def sample(self, probe, captured_at: float) -> AttentionBaselineResult | None:
+        features = probe.latest_smoothed_attention_features
+        reasons = _attention_baseline_invalid_reasons(probe, features)
+        if reasons:
+            if "feature:lower face outside the camera frame" in reasons:
+                self.reset("正在校准 · 请让下巴进入画面")
+            else:
+                self.reset("正在校准 · 请让摄像头看清脸和眼睛")
+            return None
+        gaze = self.calibration.evaluate(features)
+        x = gaze.metrics.get("attention_screen_x")
+        y = gaze.metrics.get("attention_screen_y")
+        # Broad screen-edge estimates can overlap with off-screen poses.
+        # Collect samples only in the central half of the calibrated screen.
+        if x is None or y is None or not (.25 <= x <= .75 and .25 <= y <= .75):
+            self.reset("正在校准 · 请看屏幕中央")
+            return None
+        if self.last_at is None or captured_at - self.last_at > self.max_gap:
+            self.samples.clear()
+            self.first_at = captured_at
+        self.last_at = captured_at
+        self.samples.append(features)
+        held = captured_at - self.first_at
+        if held < 3.0:
+            self.status = f"正在校准 · 请看屏幕中央 {held:.1f}/3.0 秒"
+            return None
+        baseline = attention_session_baseline_from_samples(self.samples)
+        probe.set_attention_session_baseline(FeatureVector("attention", baseline))
+        return AttentionBaselineResult(
+            elapsed_seconds=round(captured_at - self.started, 3),
+            stable_seconds=3.0,
+            observations=len(self.samples),
+            values=baseline,
+        )
+
+
 def assess_alignment(
     profile: CalibrationProfile,
     attention_features: FeatureVector | None,
@@ -564,26 +632,8 @@ def guide_attention_session_baseline(
                 frozenset({"face"}),
             )
             feature = probe.latest_smoothed_attention_features
-            quality = probe.latest_quality
-            invalid_reasons: list[str] = []
-            if feature is None:
-                invalid_reasons.append("face_or_eyes_not_observable")
-            else:
-                invalid_reasons.extend(f"feature:{reason}" for reason in feature.reasons)
-                if not {
-                    "head_yaw_proxy",
-                    "head_pitch_proxy",
-                }.issubset(feature.values):
-                    invalid_reasons.append("head_pose_unavailable")
-            if quality is None:
-                invalid_reasons.append("quality_unavailable")
-            elif not quality.observable:
-                invalid_reasons.extend(
-                    f"quality:{reason}" for reason in quality.reasons
-                )
-            valid = (
-                not invalid_reasons
-            )
+            invalid_reasons = _attention_baseline_invalid_reasons(probe, feature)
+            valid = not invalid_reasons
             if valid:
                 valid_frame_count += 1
                 if valid_since is None:
