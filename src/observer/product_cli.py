@@ -37,6 +37,7 @@ FROZEN_PHONE_CONFIRMATION_HITS = 2
 # Enabled only by a build that also pins and delivers the trained verifier.
 FROZEN_PHONE_VERIFIER_SHA: str | None = 'f88ca2d827b4655bf2311364f847601b93107b66c895d4c3c239f76147a0e2ca'
 FROZEN_PHONE_CONTEXT_VERIFIER_SHA: str | None = 'f92fa4f968b1f5d17d0065f638744f7f8a69437ed6cfdff41e716300c9dc7da1'
+FROZEN_PHONE_CONTEXT_NEGATIVES_SHA: str | None = '546f3b6007f899555d74346df165cc0e8d016703a22885172fdc573ed49abba4'
 DEFAULT_PROFILE = Path('data/calibration/default.json')
 STALE_FRAME_SECONDS = 5.0
 FRESH_FRAME_SECONDS = .75
@@ -296,12 +297,22 @@ def prepare_camera_resources(models_dir: Path, profile_path: Path | None,
             )
             verifier = PhoneProposalVerifier(
                 models_dir / 'yolo' / 'phone-proposal-verifier.xml', FROZEN_PHONE_VERIFIER_SHA)
+            negative_samples = None
+            if FROZEN_PHONE_CONTEXT_NEGATIVES_SHA is not None:
+                if FROZEN_PHONE_CONTEXT_VERIFIER_SHA is None:
+                    raise RuntimeError('手机误报样本需要先配置周边复核模型')
+                negative_samples = (
+                    models_dir / 'yolo' / 'phone-context-negatives.npz',
+                    FROZEN_PHONE_CONTEXT_NEGATIVES_SHA,
+                )
             context = (PhoneContextVerifier(
                 models_dir / 'yolo' / 'phone-context-verifier.xml',
                 FROZEN_PHONE_CONTEXT_VERIFIER_SHA,
+                negative_samples=negative_samples,
             ) if FROZEN_PHONE_CONTEXT_VERIFIER_SHA else None)
             backend = VerifiedPhoneBackend(backend, verifier, context_verifier=context)
-        elif FROZEN_PHONE_CONTEXT_VERIFIER_SHA is not None:
+        elif (FROZEN_PHONE_CONTEXT_VERIFIER_SHA is not None
+              or FROZEN_PHONE_CONTEXT_NEGATIVES_SHA is not None):
             raise ValueError('周边复核需要先配置手机复核模型')
         probe = MediapipeVisionProbe(
             models, config.inference, profile,
@@ -535,6 +546,7 @@ class CameraSource:
                              'phone_sha256': FROZEN_SHA, 'person': 'EfficientDet low-frequency',
                              'phone_verifier_sha256': FROZEN_PHONE_VERIFIER_SHA,
                              'phone_context_verifier_sha256': FROZEN_PHONE_CONTEXT_VERIFIER_SHA,
+                             'phone_context_negatives_sha256': FROZEN_PHONE_CONTEXT_NEGATIVES_SHA,
                              'phone_tracking': {
                                  'score_threshold': FROZEN_PHONE_SCORE_THRESHOLD,
                                  'retain_seconds': FROZEN_PHONE_RETAIN_SECONDS,

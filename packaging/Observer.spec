@@ -12,6 +12,7 @@ model_files = ['manifest.json', 'face_landmarker.task', 'pose_landmarker_lite.ta
 build_inputs = json.loads((stage / 'build-info.json').read_text(encoding='utf-8'))['inputs']
 model_files.extend(name for name in (
     'yolo/phone-proposal-verifier.xml', 'yolo/phone-context-verifier.xml',
+    'yolo/phone-context-negatives.npz',
 ) if 'models/' + name in build_inputs)
 datas = [(str(root / 'models' / name), str(Path('models') / Path(name).parent))
          for name in model_files]

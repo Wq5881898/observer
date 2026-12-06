@@ -33,7 +33,10 @@ def check_resources(load_native):
             result['native'] = {'cv2': cv2.__version__, 'numpy': np.__version__,
                                 'onnxruntime': onnxruntime.__version__, 'mediapipe': mediapipe.__version__,
                                 'synthetic_frame_inference': True, 'camera_opened': False}
-            from observer.product_cli import FROZEN_PHONE_CONTEXT_VERIFIER_SHA, FROZEN_PHONE_VERIFIER_SHA
+            from observer.product_cli import (
+                FROZEN_PHONE_CONTEXT_NEGATIVES_SHA, FROZEN_PHONE_CONTEXT_VERIFIER_SHA,
+                FROZEN_PHONE_VERIFIER_SHA,
+            )
             if FROZEN_PHONE_VERIFIER_SHA is not None:
                 from observer.phone_verifier import VerifiedPhoneBackend
                 from observer.observations import NormalizedBox
@@ -49,8 +52,11 @@ def check_resources(load_native):
                     context = backend.context_verifier
                     if context is None or context.sha256 != FROZEN_PHONE_CONTEXT_VERIFIER_SHA:
                         raise RuntimeError('Pinned context verifier was not connected')
+                    if context.negative_samples_sha256 != FROZEN_PHONE_CONTEXT_NEGATIVES_SHA:
+                        raise RuntimeError('Pinned phone negative samples were not connected')
                     result['native']['phone_context_verifier'] = {
                         'sha256': context.sha256, 'connected': True,
+                        'negative_samples_sha256': context.negative_samples_sha256,
                         'synthetic_proposal_evaluated': isinstance(context.reject(frame, box), bool),
                     }
         finally:

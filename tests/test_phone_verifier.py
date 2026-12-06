@@ -2,13 +2,13 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from observer.object_detection import ObjectDetection
 from observer.observations import NormalizedBox
-from observer.phone_verifier import PhoneProposalVerifier, VerifiedPhoneBackend
+from observer.phone_verifier import PhoneContextVerifier, PhoneProposalVerifier, VerifiedPhoneBackend
 
 
 class PhoneVerifierTests(unittest.TestCase):
@@ -50,7 +50,7 @@ class PhoneVerifierTests(unittest.TestCase):
         )
         verifier = Mock(sha256='a'*64)
         verifier.reject.side_effect = (True, False, False)
-        context = Mock(sha256='b'*64)
+        context = Mock(sha256='b'*64, negative_samples_sha256=None)
         context.reject.side_effect = (True, False)
         backend = VerifiedPhoneBackend(source, verifier, context_verifier=context)
 
@@ -60,6 +60,37 @@ class PhoneVerifierTests(unittest.TestCase):
                          [('person', boxes[0]), ('cell_phone', boxes[2])])
         self.assertEqual([call.args[1] for call in context.reject.call_args_list], boxes[1:])
         self.assertIn('+context-' + 'b'*12, result[1].model_id)
+
+    def test_context_negative_samples_match_appearance_after_the_existing_verifier(self):
+        import cv2
+
+        feature_count = PhoneContextVerifier.feature_count
+        samples = np.eye(2, feature_count, dtype=np.float32)
+        with tempfile.TemporaryDirectory() as tmp:
+            model_path = Path(tmp)/'verifier.xml'
+            model_path.write_bytes(b'context-model')
+            samples_path = Path(tmp)/'names.npz'
+            np.savez_compressed(samples_path, features=samples[:1], threshold=np.float32(.75))
+            model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
+            samples_hash = hashlib.sha256(samples_path.read_bytes()).hexdigest()
+            svm = Mock()
+            svm.isTrained.return_value = True
+            svm.getVarCount.return_value = feature_count
+            svm.getType.return_value = cv2.ml.SVM_C_SVC
+            svm.predict.return_value = (0, np.array([[-1.]], dtype=np.float32))
+            with patch('cv2.ml.SVM_load', return_value=svm):
+                context = PhoneContextVerifier(
+                    model_path, model_hash, negative_samples=(samples_path, samples_hash),
+                )
+                self.assertEqual(context.negative_samples_sha256, samples_hash)
+                self.assertTrue(context._reject_feature(samples[0]))
+                self.assertFalse(context._reject_feature(samples[1]))
+                svm.predict.return_value = (0, np.array([[1.]], dtype=np.float32))
+                self.assertTrue(context._reject_feature(samples[1]))
+                with self.assertRaisesRegex(ValueError, '误报样本校验失败'):
+                    PhoneContextVerifier(
+                        model_path, model_hash, negative_samples=(samples_path, 'a'*64),
+                    )
 
     def test_empty_or_zero_area_crop_retains_unknown_proposal(self):
         # No model call should turn an invalid crop into evidence of non-phone.

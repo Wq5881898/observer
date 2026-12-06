@@ -54,12 +54,13 @@ class PhoneProposalVerifier:
         return feature / (np.linalg.norm(feature)+1e-8)
 
     def reject(self, frame, box) -> bool:
-        import cv2
-
         feature = self.feature(frame, box)
         # An unusable crop is not evidence of a non-phone.
-        if feature is None:
-            return False
+        return feature is not None and self._reject_feature(feature)
+
+    def _reject_feature(self, feature) -> bool:
+        import cv2
+
         _, raw = self._svm.predict(feature.reshape(1, -1), flags=cv2.ml.STAT_MODEL_RAW_OUTPUT)
         # This model's labels are -1=non-phone, +1=phone; raw sign was checked
         # against the training labels before export. The digest pins that model.
@@ -72,6 +73,31 @@ class PhoneContextVerifier(PhoneProposalVerifier):
     context_padding = .65
     feature_count = 3528
 
+    def __init__(self, path: Path, expected_sha256: str, *,
+                 negative_samples: tuple[Path, str] | None = None):
+        super().__init__(path, expected_sha256)
+        self.negative_samples_sha256 = None
+        self._negative_features = None
+        if negative_samples is None:
+            return
+
+        import numpy as np
+
+        samples_path, samples_sha = negative_samples
+        if sha256_file(samples_path).lower() != samples_sha.lower():
+            raise ValueError('手机误报样本校验失败；未打开摄像头')
+        with np.load(samples_path, allow_pickle=False) as samples:
+            features = samples['features']
+            threshold = samples['threshold']
+        if (features.dtype != np.float32 or features.ndim != 2
+                or not features.shape[0] or features.shape[1] != self.feature_count
+                or not np.allclose(np.linalg.norm(features, axis=1), 1.0, atol=1e-5)
+                or threshold.shape != () or not 0 < float(threshold) <= 1):
+            raise ValueError('手机误报样本格式不匹配；未打开摄像头')
+        self.negative_samples_sha256 = samples_sha.lower()
+        self._negative_features = features
+        self._negative_similarity_threshold = float(threshold)
+
     def feature(self, frame, box):
         import numpy as np
 
@@ -80,6 +106,14 @@ class PhoneContextVerifier(PhoneProposalVerifier):
         if wide is None or tight is None:
             return None
         return np.concatenate((wide, tight)) / np.sqrt(np.float32(2))
+
+    def _reject_feature(self, feature) -> bool:
+        if super()._reject_feature(feature):
+            return True
+        if self._negative_features is None:
+            return False
+        # Both crop scales contribute to the comparison with known non-phones.
+        return bool((self._negative_features @ feature >= self._negative_similarity_threshold).any())
 
 
 class VerifiedPhoneBackend:
@@ -90,6 +124,8 @@ class VerifiedPhoneBackend:
         self.model_id = backend.model_id + '+proposal-' + verifier.sha256[:12]
         if context_verifier is not None:
             self.model_id += '+context-' + context_verifier.sha256[:12]
+            if context_verifier.negative_samples_sha256 is not None:
+                self.model_id += '+negatives-' + context_verifier.negative_samples_sha256[:12]
         self.last_latency_ms = 0.0
 
     @property
