@@ -88,15 +88,16 @@ class PhoneContextVerifier(PhoneProposalVerifier):
             raise ValueError('手机误报样本校验失败；未打开摄像头')
         with np.load(samples_path, allow_pickle=False) as samples:
             features = samples['features']
-            threshold = samples['threshold']
+            threshold = np.asarray(samples['threshold'], dtype=np.float32)
         if (features.dtype != np.float32 or features.ndim != 2
                 or not features.shape[0] or features.shape[1] != self.feature_count
                 or not np.allclose(np.linalg.norm(features, axis=1), 1.0, atol=1e-5)
-                or threshold.shape != () or not 0 < float(threshold) <= 1):
+                or threshold.shape not in ((), (features.shape[0],))
+                or not np.all((threshold > 0) & (threshold <= 1))):
             raise ValueError('手机误报样本格式不匹配；未打开摄像头')
         self.negative_samples_sha256 = samples_sha.lower()
         self._negative_features = features
-        self._negative_similarity_threshold = float(threshold)
+        self._negative_similarity_threshold = threshold
 
     def feature(self, frame, box):
         import numpy as np

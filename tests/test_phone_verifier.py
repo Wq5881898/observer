@@ -85,6 +85,17 @@ class PhoneVerifierTests(unittest.TestCase):
                 self.assertEqual(context.negative_samples_sha256, samples_hash)
                 self.assertTrue(context._reject_feature(samples[0]))
                 self.assertFalse(context._reject_feature(samples[1]))
+                np.savez_compressed(
+                    samples_path, features=samples, threshold=np.array([.75, .95], np.float32),
+                )
+                samples_hash = hashlib.sha256(samples_path.read_bytes()).hexdigest()
+                context = PhoneContextVerifier(
+                    model_path, model_hash, negative_samples=(samples_path, samples_hash),
+                )
+                borderline = np.zeros(feature_count, dtype=np.float32)
+                borderline[1:3] = (.9, np.sqrt(1 - .9**2))
+                self.assertFalse(context._reject_feature(borderline))
+                self.assertTrue(context._reject_feature(samples[1]))
                 svm.predict.return_value = (0, np.array([[1.]], dtype=np.float32))
                 self.assertTrue(context._reject_feature(samples[1]))
                 with self.assertRaisesRegex(ValueError, '误报样本校验失败'):
