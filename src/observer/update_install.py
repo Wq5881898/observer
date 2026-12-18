@@ -24,23 +24,35 @@ def update_shortcut(app, arguments):
     if os.name != 'nt':
         return
     # Environment values are data, never interpolated into PowerShell code.
-    script = """
+    script = r"""
 $ErrorActionPreference = 'Stop'
-$path = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Observer.lnk'
-if (-not (Test-Path -LiteralPath $path)) { exit 0 }
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $shell = New-Object -ComObject WScript.Shell
-$link = $shell.CreateShortcut($path)
-$match = [regex]::Match($link.Arguments, '(?:^|\s)--data-dir\s+(?:"([^"]+)"|(\S+))')
-$sameData = $false
-if ($match.Success) {
-    $value = if ($match.Groups[1].Success) { $match.Groups[1].Value } else { $match.Groups[2].Value }
-    $sameData = [IO.Path]::IsPathRooted($value) -and [IO.Path]::GetFullPath($value) -eq $env:OBSERVER_UPDATE_DATA
+$locations = @(
+    @{ Folder = [Environment]::GetFolderPath('Programs'); Create = $true },
+    @{ Folder = [Environment]::GetFolderPath('DesktopDirectory'); Create = $false }
+)
+foreach ($location in $locations) {
+    $path = Join-Path $location.Folder 'Observer.lnk'
+    $exists = Test-Path -LiteralPath $path
+    if (-not $exists -and -not $location.Create) { continue }
+    $link = $shell.CreateShortcut($path)
+    if ($exists -and $link.TargetPath -ne $env:OBSERVER_PREVIOUS_APP) {
+        $match = [regex]::Match($link.Arguments, '(?:^|\s)--data-dir\s+(?:"([^"]+)"|(\S+))')
+        if (-not $match.Success -or [IO.Path]::GetFileName($link.TargetPath) -ne 'Observer.exe') { continue }
+        $value = if ($match.Groups[1].Success) { $match.Groups[1].Value } else { $match.Groups[2].Value }
+        if (-not [IO.Path]::IsPathRooted($value) -or [IO.Path]::GetFullPath($value) -ne $env:OBSERVER_UPDATE_DATA) {
+            continue
+        }
+    }
+    $link.TargetPath = $env:OBSERVER_UPDATE_APP
+    $link.Arguments = $env:OBSERVER_UPDATE_ARGS
+    $link.WorkingDirectory = $env:OBSERVER_UPDATE_CWD
+    $link.IconLocation = "$($env:OBSERVER_UPDATE_APP),0"
+    $link.Description = 'Observer'
+    $link.Save()
+    Write-Output $path
 }
-if ($link.TargetPath -ne $env:OBSERVER_PREVIOUS_APP -and -not ($sameData -and [IO.Path]::GetFileName($link.TargetPath) -eq 'Observer.exe')) { exit 0 }
-$link.TargetPath = $env:OBSERVER_UPDATE_APP
-$link.Arguments = $env:OBSERVER_UPDATE_ARGS
-$link.WorkingDirectory = $env:OBSERVER_UPDATE_CWD
-$link.Save()
 """
     env = dict(os.environ, OBSERVER_PREVIOUS_APP=sys.executable,
                OBSERVER_UPDATE_APP=str(app/'Observer.exe'),
@@ -48,9 +60,10 @@ $link.Save()
                OBSERVER_UPDATE_DATA=arguments[2],
                OBSERVER_UPDATE_ARGS=subprocess.list2cmdline(arguments))
     powershell = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-    subprocess.run([str(powershell), '-NoProfile', '-NonInteractive', '-Command', script],
-                   env=env, check=True, timeout=10, capture_output=True,
-                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    result = subprocess.run([str(powershell), '-NoProfile', '-NonInteractive', '-Command', script],
+                            env=env, check=True, timeout=10, capture_output=True, encoding='utf-8',
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    return result.stdout.splitlines()
 
 
 def finish_upgrade(app, args):
