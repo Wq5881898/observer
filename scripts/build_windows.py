@@ -81,7 +81,7 @@ def main():
             raise RuntimeError(f'Build tool mismatch: {name} != {version}')
     from observer.product_cli import (
         FROZEN_PHONE_CONTEXT_NEGATIVES_SHA, FROZEN_PHONE_CONTEXT_VERIFIER_SHA,
-        FROZEN_PHONE_VERIFIER_SHA,
+        FROZEN_PHONE_APPEARANCE_SHA, FROZEN_PHONE_VERIFIER_SHA,
         load_frozen_config, verify_frozen_models,
     )
     from observer.deployment import source_identity
@@ -109,6 +109,7 @@ def main():
         ('phone-proposal-verifier.xml', FROZEN_PHONE_VERIFIER_SHA),
         ('phone-context-verifier.xml', FROZEN_PHONE_CONTEXT_VERIFIER_SHA),
         ('phone-context-negatives.npz', FROZEN_PHONE_CONTEXT_NEGATIVES_SHA),
+        ('phone-appearance.xml', FROZEN_PHONE_APPEARANCE_SHA),
     ):
         if expected is not None:
             model = ROOT/'models/yolo'/filename

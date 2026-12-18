@@ -36,7 +36,8 @@ def main():
     cwd = work/'任意 工作目录'
     cwd.mkdir()
     local_appdata = work/'隔离 用户数据'
-    data = local_appdata/'Observer/product'
+    # Match the frozen default so the no-argument wake path is exercised.
+    data = local_appdata/'Observer/phone-trial-20261106'
     env = dict(os.environ)
     for key in ('PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'CONDA_PREFIX', 'QT_PLUGIN_PATH',
                 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QML2_IMPORT_PATH'):

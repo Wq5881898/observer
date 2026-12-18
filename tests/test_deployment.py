@@ -24,7 +24,7 @@ class DeploymentTests(unittest.TestCase):
                 patch.object(deployment, '__file__', str(Path(root)/'包 _internal/observer/deployment.py')), \
                 patch.dict(os.environ, {'LOCALAPPDATA': root}):
             self.assertEqual(deployment.default_models_dir(), Path(root)/'包 _internal/models')
-            self.assertEqual(deployment.default_data_dir(), Path(root)/'Observer/product')
+            self.assertEqual(deployment.default_data_dir(), Path(root)/'Observer/phone-trial-20261106')
             self.assertEqual(deployment.default_profile(), Path(root)/'Observer/calibration/default.json')
 
     def test_frozen_identity_requires_build_record(self):

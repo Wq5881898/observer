@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from observer.focus import FOCUS_RULE_ID, FOCUS_SIGNALS
 from observer.observations import Observation, SignalState, SignalValue
+from observer.phone_verifier import PhoneAppearanceVerifier
 from observer.config import load_config
 from observer.product import NAMES, ProductStore, RuntimeLock, SessionService, utc_now, utc_text
 from observer.resources import SessionResourceTracker
@@ -30,14 +31,15 @@ FROZEN_SHA = 'acdfa05d0c1cc4d626f84fd010f61cd17d62636b95d9f71fe20f22ad281d23f5'
 FROZEN_MODEL_SIZE = 10_565_246
 FROZEN_MANIFEST_SHA = 'b049addf45643a8b2feff4281be0a1aede74ab45c7d49aa2f95a930572c9fb59'
 FROZEN_CONFIG_SHA = '67a2d6a2890d8495147ab00390c02e7b329eb608829f7d3c796c214f57b41e06'
-FROZEN_PHONE_SCORE_THRESHOLD = .25
+FROZEN_PHONE_SCORE_THRESHOLD = PhoneAppearanceVerifier.standard_score
+FROZEN_PHONE_APPEARANCE_SHA = '8c37499ba49270852dc78017a2a4bf4ea511e3162e31437db0085f137a69e05a'
 FROZEN_PHONE_RETAIN_SECONDS = 1.5
 FROZEN_PHONE_CENTER_DISTANCE = .18
 FROZEN_PHONE_CONFIRMATION_HITS = 2
 # Enabled only by a build that also pins and delivers the trained verifier.
 FROZEN_PHONE_VERIFIER_SHA: str | None = 'f88ca2d827b4655bf2311364f847601b93107b66c895d4c3c239f76147a0e2ca'
 FROZEN_PHONE_CONTEXT_VERIFIER_SHA: str | None = 'f92fa4f968b1f5d17d0065f638744f7f8a69437ed6cfdff41e716300c9dc7da1'
-FROZEN_PHONE_CONTEXT_NEGATIVES_SHA: str | None = '65f897ac7d74eea855143232b5cc877395ecdd76e0665b0d1ea8451b5864bcee'
+FROZEN_PHONE_CONTEXT_NEGATIVES_SHA: str | None = '087d0b2c8f3e7f774528032c2bac16cabd36369a9886756da4efec16075cd0b4'
 DEFAULT_PROFILE = Path('data/calibration/default.json')
 STALE_FRAME_SECONDS = 5.0
 FRESH_FRAME_SECONDS = .75
@@ -287,7 +289,7 @@ def prepare_camera_resources(models_dir: Path, profile_path: Path | None,
     runtime_imports_at = time.monotonic()
     progress('启动中：正在加载视觉模型…')
     backend = YoloOnnxBackend(
-        model_path, score_threshold=FROZEN_PHONE_SCORE_THRESHOLD,
+        model_path, score_threshold=PhoneAppearanceVerifier.proposal_floor,
         single_class_name='cell_phone')
     yolo_ready_at = time.monotonic()
     try:
@@ -310,10 +312,12 @@ def prepare_camera_resources(models_dir: Path, profile_path: Path | None,
                 FROZEN_PHONE_CONTEXT_VERIFIER_SHA,
                 negative_samples=negative_samples,
             ) if FROZEN_PHONE_CONTEXT_VERIFIER_SHA else None)
-            backend = VerifiedPhoneBackend(backend, verifier, context_verifier=context)
-        elif (FROZEN_PHONE_CONTEXT_VERIFIER_SHA is not None
-              or FROZEN_PHONE_CONTEXT_NEGATIVES_SHA is not None):
-            raise ValueError('周边复核需要先配置手机复核模型')
+            appearance = PhoneAppearanceVerifier(
+                models_dir / 'yolo' / 'phone-appearance.xml', FROZEN_PHONE_APPEARANCE_SHA)
+            backend = VerifiedPhoneBackend(
+                backend, verifier, context_verifier=context, appearance_verifier=appearance)
+        else:
+            raise ValueError('低分手机候选需要配置复核模型')
         probe = MediapipeVisionProbe(
             models, config.inference, profile,
             phone_score_threshold=FROZEN_PHONE_SCORE_THRESHOLD,
@@ -547,7 +551,9 @@ class CameraSource:
                              'phone_verifier_sha256': FROZEN_PHONE_VERIFIER_SHA,
                              'phone_context_verifier_sha256': FROZEN_PHONE_CONTEXT_VERIFIER_SHA,
                              'phone_context_negatives_sha256': FROZEN_PHONE_CONTEXT_NEGATIVES_SHA,
+                             'phone_appearance_sha256': FROZEN_PHONE_APPEARANCE_SHA,
                              'phone_tracking': {
+                                 'proposal_floor': PhoneAppearanceVerifier.proposal_floor,
                                  'score_threshold': FROZEN_PHONE_SCORE_THRESHOLD,
                                  'retain_seconds': FROZEN_PHONE_RETAIN_SECONDS,
                                  'center_distance': FROZEN_PHONE_CENTER_DISTANCE,

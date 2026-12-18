@@ -1,5 +1,15 @@
 # YOLO models
 
+## Observer 0.1.0-preview.22
+
+The Windows build uses the phone detector pinned in
+[`product_cli.py`](../../src/observer/product_cli.py), plus local, context and
+colour verification. See the [training report](../../docs/phone-training-preview22.md)
+for the current hashes, evaluation and limitations. The SHA-256 below records
+the earlier Stage C baseline.
+
+## Stage C baseline
+
 This directory is intentionally separate from the production EfficientDet
 files in `models/`. Place the approved COCO-trained YOLO11n ONNX export here
 as `yolo11n.onnx` after recording its source, export settings, license, and

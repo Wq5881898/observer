@@ -8,10 +8,61 @@ import numpy as np
 
 from observer.object_detection import ObjectDetection
 from observer.observations import NormalizedBox
-from observer.phone_verifier import PhoneContextVerifier, PhoneProposalVerifier, VerifiedPhoneBackend
+from observer.phone_verifier import (
+    PhoneAppearanceVerifier, PhoneContextVerifier, PhoneProposalVerifier, VerifiedPhoneBackend,
+)
 
 
 class PhoneVerifierTests(unittest.TestCase):
+    def test_appearance_loads_with_unicode_install_path(self):
+        from observer.product_cli import FROZEN_PHONE_APPEARANCE_SHA
+
+        original = Path(__file__).resolve().parents[1]/'models/yolo/phone-appearance.xml'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'中文 模型.xml'
+            path.write_bytes(original.read_bytes())
+            actual = PhoneAppearanceVerifier(path, FROZEN_PHONE_APPEARANCE_SHA)
+            expected = PhoneAppearanceVerifier(original, FROZEN_PHONE_APPEARANCE_SHA)
+            np.testing.assert_array_equal(actual._svm.getSupportVectors(), expected._svm.getSupportVectors())
+
+    def test_appearance_requires_stronger_evidence_for_edge_rescue(self):
+        from observer.product_cli import FROZEN_PHONE_APPEARANCE_SHA
+
+        model = Path(__file__).resolve().parents[1]/'models/yolo/phone-appearance.xml'
+        verifier = PhoneAppearanceVerifier(model, FROZEN_PHONE_APPEARANCE_SHA)
+        frame = np.zeros((240, 320, 3), np.uint8)
+        verifier._svm = Mock()
+
+        def accepts(score, margin, box, previous=True):
+            verifier._svm.predict.return_value = (0, np.array([[-margin]], dtype=np.float32))
+            proposal = ObjectDetection('cell_phone', score, box, 'base')
+            return verifier.accepts(frame, proposal, previously_accepted=previous)
+
+        edge = NormalizedBox(.4, .86, .18, .14)
+        near = NormalizedBox(.03, .84, .16, .145)
+        center = NormalizedBox(.4, .4, .2, .2)
+        self.assertFalse(accepts(.2, 2., center))
+        self.assertFalse(accepts(.2, 2., center, False))
+        self.assertFalse(accepts(.9, 2., center, False))
+        self.assertFalse(accepts(.26, -.1, center))
+        self.assertTrue(accepts(.92, -.4, center))
+        self.assertFalse(accepts(.92, -.6, center))
+        self.assertTrue(accepts(.03, 1.1, edge))
+        self.assertFalse(accepts(.03, .9, edge))
+        self.assertFalse(accepts(.009, 2., edge))
+        self.assertFalse(accepts(.03, 1.1, edge, False))
+        self.assertTrue(accepts(.14, .7, edge, False))
+        self.assertFalse(accepts(.14, .5, edge, False))
+        self.assertTrue(accepts(.05, .65, near))
+        self.assertFalse(accepts(.05, .65, NormalizedBox(.01, .82, .21, .166)))
+
+    def test_appearance_checks_digest_before_loading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'appearance.xml'
+            path.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, '校验失败'):
+                PhoneAppearanceVerifier(path, '0'*64)
+
     def test_filters_phone_only_and_preserves_overlapping_person(self):
         box = NormalizedBox(.2, .2, .1, .1)
         phone = ObjectDetection('cell_phone', .9, box, 'base')
@@ -78,7 +129,7 @@ class PhoneVerifierTests(unittest.TestCase):
             svm.getVarCount.return_value = feature_count
             svm.getType.return_value = cv2.ml.SVM_C_SVC
             svm.predict.return_value = (0, np.array([[-1.]], dtype=np.float32))
-            with patch('cv2.ml.SVM_load', return_value=svm):
+            with patch('observer.phone_verifier._load_svm', return_value=svm):
                 context = PhoneContextVerifier(
                     model_path, model_hash, negative_samples=(samples_path, samples_hash),
                 )

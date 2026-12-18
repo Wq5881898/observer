@@ -13,6 +13,7 @@ build_inputs = json.loads((stage / 'build-info.json').read_text(encoding='utf-8'
 model_files.extend(name for name in (
     'yolo/phone-proposal-verifier.xml', 'yolo/phone-context-verifier.xml',
     'yolo/phone-context-negatives.npz',
+    'yolo/phone-appearance.xml',
 ) if 'models/' + name in build_inputs)
 datas = [(str(root / 'models' / name), str(Path('models') / Path(name).parent))
          for name in model_files]

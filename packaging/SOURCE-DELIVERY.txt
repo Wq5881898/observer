@@ -1,22 +1,15 @@
-Observer source-delivery preparation
+Observer 0.1.0-preview.22 source and license information
 
 Observer-authored source is AGPL-3.0-only; see LICENSE and NOTICE.
-This internal candidate is not cleared for public distribution.
+Download Observer-0.1.0-preview.22-source.zip and SHA256SUMS.txt from
+https://github.com/Wq5881898/observer/releases/tag/v0.1.0-preview.22
+The source archive includes application code, model files, configuration,
+build scripts and docs/phone-training-preview22.md. Check the source commit
+in release-manifest.json and the input hashes in build-info.json.
 
-Before distributing a binary, supply the corresponding application source,
-configuration and build scripts for that exact build, and satisfy the applicable
-third-party source and notice requirements. Identify the source revision and
-match build-info.json input hashes; a private repository inaccessible to the
-recipient is not a source-delivery mechanism.
-
-The current local f008 review snapshot contains 47 original text inputs verified
-against its build-info hashes, plus a separately identified README. It excludes
-model binaries and personal data and is NOT a complete corresponding-source
-delivery. Model preferred-form scope and third-party source mapping remain open.
-
-The release must establish an accessible source-delivery location or accompany
-the binary with the required source materials. No public source endpoint or
-written source offer is claimed by this preparation file.
+The package contains third-party notices under _internal/licenses. The
+third-party source mapping and review remain incomplete. Review applicable
+terms before redistributing this preview. See REDISTRIBUTION.md.
 
 Qt libraries remain subject to their applicable LGPL/GPL terms. Preserve the
 recipient's rights to modify libraries and run/relink modified versions. Bundled

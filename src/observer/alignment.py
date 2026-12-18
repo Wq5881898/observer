@@ -165,6 +165,11 @@ class LiveAttentionBaseline:
         self.calibration = attention_calibration
         self.started = started
         self.max_gap = max_gap
+        profile_means = dict(zip(
+            attention_calibration.feature_names, attention_calibration.feature_means, strict=True,
+        ))
+        self.reference_yaw = profile_means.get("head_yaw_proxy")
+        self.reference_pitch = profile_means.get("head_pitch_proxy")
         self.status = "正在校准 · 请看屏幕中央"
         self.samples: list[FeatureVector] = []
         self.first_at = self.last_at = None
@@ -186,9 +191,12 @@ class LiveAttentionBaseline:
         gaze = self.calibration.evaluate(features)
         x = gaze.metrics.get("attention_screen_x")
         y = gaze.metrics.get("attention_screen_y")
-        # Broad screen-edge estimates can overlap with off-screen poses.
-        # Collect samples only in the central half of the calibrated screen.
-        if x is None or y is None or not (.25 <= x <= .75 and .25 <= y <= .75):
+        # Near the screen edges, require independent agreement from head pose.
+        # Never use the gaze model's off-screen margin to establish a baseline.
+        if x is None or y is None or not (
+            .25 <= x <= .75 and .25 <= y <= .75
+            or 0 <= x <= 1 and 0 <= y <= 1 and self._close_to_profile_pose(features)
+        ):
             self.reset("正在校准 · 请看屏幕中央")
             return None
         if self.last_at is None or captured_at - self.last_at > self.max_gap:
@@ -207,6 +215,14 @@ class LiveAttentionBaseline:
             stable_seconds=3.0,
             observations=len(self.samples),
             values=baseline,
+        )
+
+    def _close_to_profile_pose(self, features: FeatureVector) -> bool:
+        return (
+            self.reference_yaw is not None
+            and self.reference_pitch is not None
+            and abs(features.values["head_yaw_proxy"] - self.reference_yaw) <= .05
+            and abs(features.values["head_pitch_proxy"] - self.reference_pitch) <= .05
         )
 
 

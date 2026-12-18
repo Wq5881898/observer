@@ -1,5 +1,11 @@
 # Observer
 
+## 0.1.0-preview.22 · Windows x64 预览版
+
+本版训练了手机外观复核模型，同时查看物体及周围环境，减少椅背、支架和反光误报，保留只露出一部分的真手机。两组贴边手机图片的命中数分别由 31/58 提升至 53/58、23/24 提升至 24/24。详见[训练方法、视频回放和适用范围](docs/phone-training-preview22.md)。
+
+已有版本可在「版本与更新」中检查更新。手动安装请在 [GitHub Releases](https://github.com/Wq5881898/observer/releases) 下载 Windows x64 压缩包，完整解压后双击 `01-Start-Observer.cmd`。
+
 Observer 是一个本地优先的专注与坐姿辅助程序。它使用电脑摄像头，在用户设定的学习/工作时段内判断：
 
 - 使用者是否仍在座位前；

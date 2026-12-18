@@ -1606,9 +1606,14 @@ class ProductTests(unittest.TestCase):
         config = SimpleNamespace(inference=object())
         backend = MagicMock()
         probe = MagicMock()
+        verified = MagicMock()
         with (
             patch('observer.product_cli.verify_frozen_models', return_value=(
                 models, model_path, manifest_path)),
+            patch('observer.phone_verifier.PhoneProposalVerifier') as local,
+            patch('observer.phone_verifier.PhoneContextVerifier') as context,
+            patch('observer.product_cli.PhoneAppearanceVerifier') as appearance,
+            patch('observer.phone_verifier.VerifiedPhoneBackend', return_value=verified) as wrap,
             patch('observer.product_cli.load_frozen_config', return_value=config),
             patch('observer.models.sha256_file', return_value='manifest-hash'),
             patch('observer.calibration.load_profile', return_value=None),
@@ -1617,16 +1622,20 @@ class ProductTests(unittest.TestCase):
             patch('observer.vision.MediapipeVisionProbe',
                   return_value=probe) as probe_type,
         ):
+            appearance.proposal_floor = .01
             prepared = prepare_camera_resources(self.root, None)
 
         backend_type.assert_called_once_with(
-            model_path, score_threshold=.25, single_class_name='cell_phone')
+            model_path, score_threshold=.01, single_class_name='cell_phone')
+        wrap.assert_called_once_with(
+            backend, local.return_value, context_verifier=context.return_value,
+            appearance_verifier=appearance.return_value)
         probe_type.assert_called_once_with(
             models, config.inference, None,
             phone_score_threshold=.25,
             phone_retain_seconds=1.5,
             phone_center_distance=.18,
-            object_backend=backend,
+            object_backend=verified,
         )
         prepared.close()
 

@@ -35,7 +35,7 @@ def check_resources(load_native):
                                 'synthetic_frame_inference': True, 'camera_opened': False}
             from observer.product_cli import (
                 FROZEN_PHONE_CONTEXT_NEGATIVES_SHA, FROZEN_PHONE_CONTEXT_VERIFIER_SHA,
-                FROZEN_PHONE_VERIFIER_SHA,
+                FROZEN_PHONE_APPEARANCE_SHA, FROZEN_PHONE_VERIFIER_SHA,
             )
             if FROZEN_PHONE_VERIFIER_SHA is not None:
                 from observer.phone_verifier import VerifiedPhoneBackend
@@ -44,6 +44,13 @@ def check_resources(load_native):
                 if not isinstance(backend, VerifiedPhoneBackend):
                     raise RuntimeError('Pinned phone verifier was not connected')
                 box = NormalizedBox(.25, .25, .1, .2)
+                appearance = backend.appearance_verifier
+                if appearance is None or appearance.sha256 != FROZEN_PHONE_APPEARANCE_SHA:
+                    raise RuntimeError('Pinned appearance verifier was not connected')
+                decision = appearance.accepts(
+                    frame, SimpleNamespace(box=box, confidence=.8), previously_accepted=True)
+                result['native']['phone_appearance'] = {
+                    'sha256': appearance.sha256, 'synthetic_proposal_evaluated': isinstance(decision, bool)}
                 decision = backend.verifier.reject(frame, box)
                 result['native']['phone_verifier'] = {
                     'sha256': backend.verifier.sha256, 'connected': True,
